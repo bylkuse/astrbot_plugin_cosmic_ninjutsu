@@ -1,11 +1,13 @@
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import List, Optional, Dict, Any
+from enum import Enum, StrEnum
+from typing import Any
 
 
-class ApiType(str, Enum):
+class ApiType(StrEnum):
     GOOGLE = "google"
     OPENAI = "openai"
+    OPENAI_IMAGES = "openai_images"
+
 
 class APIErrorType(Enum):
     INVALID_ARGUMENT = "invalid_argument"
@@ -19,16 +21,17 @@ class APIErrorType(Enum):
     DEBUG_INFO = "debug_info"
     UNKNOWN = "unknown"
 
+
 @dataclass
 class PluginError(Exception):
     error_type: APIErrorType
     message: str
-    status_code: Optional[int] = None
-    raw_data: Optional[Dict[str, Any]] = None
-    is_retryable: bool = False
+    status_code: int | None = None
+    raw_data: dict[str, Any] | None = None
 
     def __str__(self):
         return f"[{self.error_type.name}] {self.message}"
+
 
 @dataclass
 class ConnectionPreset:
@@ -36,47 +39,49 @@ class ConnectionPreset:
     api_type: ApiType
     api_base: str
     model: str
-    stream: Optional[bool] = None
-    api_keys: List[str] = field(default_factory=list)
-    extra_config: Dict[str, Any] = field(default_factory=dict)
+    stream: bool | None = None
+    api_keys: list[str] = field(default_factory=list)
+    extra_config: dict[str, Any] = field(default_factory=dict)
+
 
 @dataclass
 class GenerationConfig:
     prompt: str
-    negative_prompt: Optional[str] = None
-    image_size: str = "1K"                    # --r
-    aspect_ratio: str = "default"             # --ar
+    negative_prompt: str | None = None
+    image_size: str = "1K"  # --r
+    aspect_ratio: str = "default"  # --ar
     steps: int = 20
-    timeout: int = 300                        # --to
-    enable_search: bool = False               # --s
-    enable_thinking: bool = False             # --t
-    upscale_instruction: Optional[str] = None # --up
-    sender_id: Optional[str] = None           # --q
-    target_user_id: Optional[str] = None 
+    timeout: int = 300  # --to
+    enable_search: bool = False  # --s
+    enable_thinking: bool = False  # --t
+    upscale_instruction: str | None = None  # --up
+    extra_params: dict[str, Any] = field(default_factory=dict)
 
-    def to_dict(self) -> Dict[str, Any]:
-        return self.__dict__
 
 @dataclass
 class ApiRequest:
     api_key: str
     preset: ConnectionPreset
     gen_config: GenerationConfig
-    image_bytes_list: List[bytes] = field(default_factory=list)
+    image_bytes_list: list[bytes] = field(default_factory=list)
 
-    proxy_url: Optional[str] = None
+    proxy_url: str | None = None
     debug_mode: bool = False
+
 
 @dataclass
 class GenResult:
-    images: List[bytes]
-    text_content: Optional[str] = None
+    images: list[bytes]
+    text_content: str | None = None
     model_name: str = ""
     cost_time: float = 0.0
     finish_reason: str = "success"
     actual_cost: int = 0
-    enhancer_model: Optional[str] = None
-    enhancer_instruction: Optional[str] = None
+    enhancer_model: str | None = None
+    enhancer_instruction: str | None = None
+    connection_preset: ConnectionPreset | None = None
+    storage_warning: bool = False
+
 
 @dataclass
 class UserQuota:

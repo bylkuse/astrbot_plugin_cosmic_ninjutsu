@@ -1,6 +1,15 @@
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
-from .domain import VariableDefinition, PluginError, APIErrorType, GenResult, ApiRequest, ConnectionPreset, UserQuota
+from .domain import (
+    APIErrorType,
+    ApiRequest,
+    ConnectionPreset,
+    GenResult,
+    PluginError,
+    UserQuota,
+    VariableDefinition,
+)
+
 
 class ResponsePresenter:
     _ERROR_MESSAGES = {
@@ -18,7 +27,8 @@ class ResponsePresenter:
 
     @staticmethod
     def _smart_mask(text: Any, max_reveal: int = 6) -> str:
-        if not text: return ""
+        if not text:
+            return ""
         s = str(text)
         length = len(s)
 
@@ -73,16 +83,20 @@ class ResponsePresenter:
         return "\n".join(parts)
 
     @staticmethod
-    def _get_stream_icon(val: Optional[bool]) -> str:
-        if val is True: return "🌊"
-        if val is False: return "🛑"
+    def _get_stream_icon(val: bool | None) -> str:
+        if val is True:
+            return "🌊"
+        if val is False:
+            return "🛑"
         return "🤖"
 
     @staticmethod
-    def _fmt_stream(val: Optional[bool]) -> str:
+    def _fmt_stream(val: bool | None) -> str:
         icon = ResponsePresenter._get_stream_icon(val)
-        if val is True: return f"{icon} 开启 (强制流式)"
-        if val is False: return f"{icon} 关闭 (完整响应)"
+        if val is True:
+            return f"{icon} 开启 (强制流式)"
+        if val is False:
+            return f"{icon} 关闭 (完整响应)"
         return f"{icon} 自动 (默认策略)"
 
     @staticmethod
@@ -95,9 +109,9 @@ class ResponsePresenter:
         result: GenResult,
         request: ApiRequest,
         cost: int,
-        quota: Optional[UserQuota],
+        quota: UserQuota | None,
         group_balance: int = 0,
-        preset_name: Optional[str] = None
+        preset_name: str | None = None,
     ) -> str:
         model_name = result.model_name
         clean_model = model_name.split("/")[-1] if "/" in model_name else model_name
@@ -106,7 +120,11 @@ class ResponsePresenter:
         line1 = f"🚀 {clean_model}"
         line_enhancer = ""
         if result.enhancer_model:
-            clean_em = result.enhancer_model.split("/")[-1] if "/" in result.enhancer_model else result.enhancer_model
+            clean_em = (
+                result.enhancer_model.split("/")[-1]
+                if "/" in result.enhancer_model
+                else result.enhancer_model
+            )
             instr = result.enhancer_instruction or "Default"
             line_enhancer = f"✨ {clean_em} ({instr})"
 
@@ -117,7 +135,6 @@ class ResponsePresenter:
         line2 = f"🔗 [{conn_name}{s_icon}] · 🎨 {display_strategy} · ⏱️{result.cost_time:.1f}s"
 
         # Prompt 预览
-        clean_prompt = request.gen_config.prompt.replace("\n", " ").strip()
         preview = ResponsePresenter.make_preview(request.gen_config.prompt, limit=25, oneline=True)
         line3 = f"📝 {preview}"
 
@@ -147,7 +164,7 @@ class ResponsePresenter:
         # 1. API Type & Preset
         api_type = data.get("api_type", "Unknown")
         preset_name = data.get("preset_name", "Unknown")
-        stream_val = data.get("stream") 
+        stream_val = data.get("stream")
         s_icon = ResponsePresenter._get_stream_icon(stream_val)
 
         # 2. Model & Enhancer
@@ -185,8 +202,8 @@ class ResponsePresenter:
     def stats_dashboard(
         user_quota: UserQuota,
         group_balance: int,
-        checkin_result: Optional[Tuple[bool, int, str]],
-        leaderboard: Dict[str, Any]
+        checkin_result: tuple[bool, int, str] | None,
+        leaderboard: dict[str, Any],
     ) -> str:
         msg_parts = []
         if checkin_result:
@@ -221,7 +238,9 @@ class ResponsePresenter:
         return "\n\n".join(msg_parts)
 
     @staticmethod
-    def connection_list_summary(presets: Dict[str, ConnectionPreset], active_name: str, p: str = "#") -> str:
+    def connection_list_summary(
+        presets: dict[str, ConnectionPreset], active_name: str, p: str = "#"
+    ) -> str:
         if not presets:
             return "🔗 连接预设列表为空。"
         msg = ["🔗 连接预设名录:"]
@@ -231,14 +250,15 @@ class ResponsePresenter:
             s_icon = ResponsePresenter._get_stream_icon(preset.stream)
             msg.append(f"{prefix} {name} ({preset.api_type.value}, {s_icon}, {key_count} keys)")
         msg.append(f"\n💡 使用 {p}lmc <名称> 查看详情。")
+        msg.append(f"切换: {p}lmc to <名称> · 管理帮助: {p}lmc help")
         return "\n".join(msg)
 
     @staticmethod
     def connection_detail(
-        preset: ConnectionPreset, 
-        p: str = "#", 
-        available_models: List[str] = None,
-        simple_mode: bool = False
+        preset: ConnectionPreset,
+        p: str = "#",
+        available_models: list[str] | None = None,
+        simple_mode: bool = False,
     ) -> str:
         count = len(preset.api_keys)
         key_info = f"{count} 个" + (f" (请使用 {p}lmk 查看或管理)" if count > 0 else "")
@@ -252,6 +272,12 @@ class ResponsePresenter:
             f"{stream_info}\n"
             f"🔑 {key_info}"
         )
+        parameter_names = sorted(preset.extra_config.get("extra_body", {}))
+        header_count = len(preset.extra_config.get("extra_headers", {}))
+        if parameter_names:
+            base_info += f"\n⚙️ 额外参数: {', '.join(parameter_names)}"
+        if header_count:
+            base_info += f"\n📨 自定义请求头: {header_count} 项"
 
         if simple_mode:
             return base_info
@@ -270,7 +296,9 @@ class ResponsePresenter:
         return base_info + model_list_str
 
     @staticmethod
-    def key_list(preset_name: str, keys: List[str], p: str = "#", status_map: Dict[str, str] = None) -> str:
+    def key_list(
+        preset_name: str, keys: list[str], p: str = "#", status_map: dict[str, str] = None
+    ) -> str:
         if not keys:
             return f"🔑 预设 [{preset_name}] 暂无配置任何 Key。"
 
@@ -285,11 +313,18 @@ class ResponsePresenter:
 
             lines.append(f"{i + 1}. {masked}{status_suffix}")
 
-        lines.append(f"\n💡 指令提示: {p}lmk del <预设名> [序号] 删除指定Key")
+        lines.append(f"\n💡 删除: {p}lmk {preset_name} del <序号|all>")
+        lines.append(f"添加: {p}lmk {preset_name} add <Key1,Key2...>")
         return "\n".join(lines)
 
     @staticmethod
-    def preset_list(data: Dict[str, str], item_name: str, p: str = "#", cmd: str = "lmp", simple_mode: bool = False) -> str:
+    def preset_list(
+        data: dict[str, str],
+        item_name: str,
+        p: str = "#",
+        cmd: str = "lmp",
+        simple_mode: bool = False,
+    ) -> str:
         keys = sorted(data.keys())
         if not keys:
             return f"📒 {item_name}列表为空。"
@@ -300,7 +335,7 @@ class ResponsePresenter:
             lines.append(f"📒 {item_name}名录:")
             buffer = []
             current_len = 0
-            CHAR_LIMIT = 500 
+            CHAR_LIMIT = 500
 
             for k in keys:
                 delta = len(k) + 2
@@ -324,7 +359,9 @@ class ResponsePresenter:
         return "\n".join(lines) + "\n" + footer
 
     @staticmethod
-    def preset_detail(item_name: str, key: str, content: str, var_definitions: List[VariableDefinition] = None) -> str:
+    def preset_detail(
+        item_name: str, key: str, content: str, var_definitions: list[VariableDefinition] = None
+    ) -> str:
         if var_definitions is None:
             var_definitions = []
 
@@ -355,7 +392,7 @@ class ResponsePresenter:
         return "\n".join(msg_parts)
 
     @staticmethod
-    def search_result(keyword: str, found: List[Tuple[str, str]]) -> str:
+    def search_result(keyword: str, found: list[tuple[str, str]]) -> str:
         if not found:
             return f"🔍 未找到包含关键词 [{keyword}] 的条目。"
         lines = [f"🔍 搜索 [{keyword}] 结果 (共{len(found)}条):"]
@@ -425,6 +462,8 @@ class ResponsePresenter:
 ● 连接管理
   ▸ 指令: {p}lmc 或 {p}lm连接
   ▸ 描述: 查看所有可用的后端模型连接，并可按提示切换。
+  ▸ 切换: {p}lmc to <名称> (管理员)
+  ▸ 帮助: {p}lmc help (协议模板、额外参数管理)
 ● 密钥管理 
   ▸ 指令: {p}lmk 或 {p}lm密钥
 
@@ -443,7 +482,13 @@ class ResponsePresenter:
   ▸ 可选值: 1:1, 2:3, 3:2, 4:3, 3:4, 5:4, 4:5, 16:9, 9:16, 21:9
 ● 图像尺寸 (--r)
   ▸ 示例: --r 2K
-  ▸ 可选值: 1K, 2K, 4K (尺寸越大，耗时越长)
+  ▸ 可选值: 1K, 2K, 4K；Images 可用 auto、1024x1536 等像素尺寸
+● 额外模型参数 (--params)
+  ▸ 示例: --params '{"quality":"high","seed":42}'
+  ▸ 描述: JSON 对象，覆盖连接的 extra_body；支持的键由模型和供应商决定
+  ▸ 连接参数模板: {{prompt}}、{{negative_prompt}}、{{steps}}、{{image_size}}、{{aspect_ratio}}
+● 负面提示词与步数 (--negative / --steps)
+  ▸ 为连接模板提供负面提示词和整数步数，需在 extra_body 映射到模型字段
 ● 联网搜索 (--s)
   ▸ 示例: --s
   ▸ 描述: 允许模型联网搜索以获取更精确的信息，可能会增加不稳定性
@@ -470,7 +515,7 @@ class ResponsePresenter:
   --up <优化预设名> ▸ 使用特定的提示词优化预设（default、审查等）"""
 
     @staticmethod
-    def help_vars(var_definitions: List[VariableDefinition] = None) -> str:
+    def help_vars(var_definitions: list[VariableDefinition] = None) -> str:
         lines = ["🔁 【奥义•缭乱变量杀阵】", "🧙<在提示词、参数a和预设中使用>"]
 
         if not var_definitions:

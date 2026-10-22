@@ -1,25 +1,37 @@
-import io
 import base64
-from typing import Optional
-from PIL import Image as PILImage
+import io
 
 from astrbot.api import logger
+from PIL import Image as PILImage
+
 
 class ImageUtils:
     @staticmethod
     def get_mime_type(data: bytes) -> str:
-        if not data or len(data) < 4: return "image/jpeg"
-        if data.startswith(b"\xff\xd8"): return "image/jpeg"
-        if data.startswith(b"\x89PNG\r\n\x1a\n"): return "image/png"
-        if data.startswith(b"GIF8"): return "image/gif"
-        if data.startswith(b"RIFF") and len(data) >= 12 and data[8:12] == b"WEBP": return "image/webp"
-        if len(data) >= 12 and data[4:12] in {b"ftypheic", b"ftypheif", b"ftypmif1", b"ftypmsf1", b"ftyphevc"}:
+        if not data or len(data) < 4:
+            return "image/jpeg"
+        if data.startswith(b"\xff\xd8"):
+            return "image/jpeg"
+        if data.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if data.startswith(b"GIF8"):
+            return "image/gif"
+        if data.startswith(b"RIFF") and len(data) >= 12 and data[8:12] == b"WEBP":
+            return "image/webp"
+        if len(data) >= 12 and data[4:12] in {
+            b"ftypheic",
+            b"ftypheif",
+            b"ftypmif1",
+            b"ftypmsf1",
+            b"ftyphevc",
+        }:
             return "image/heic"
         return "image/jpeg"
 
     @staticmethod
-    def decode_base64(data: str) -> Optional[bytes]:
-        if not data: return None
+    def decode_base64(data: str) -> bytes | None:
+        if not data:
+            return None
         try:
             if ";base64," in data:
                 _, data = data.split(";base64,", 1)
@@ -31,13 +43,11 @@ class ImageUtils:
 
     @staticmethod
     def standardize_image(
-        raw: bytes, 
-        max_size: int = 2048, 
-        ensure_white_bg: bool = False,
-        quality: int = 85
+        raw: bytes, max_size: int = 2048, ensure_white_bg: bool = False, quality: int = 85
     ) -> bytes:
 
-        if not raw: return raw
+        if not raw:
+            return raw
 
         try:
             img_io = io.BytesIO(raw)
@@ -54,7 +64,11 @@ class ImageUtils:
                     img = img.convert("RGBA")
 
                 # 背景
-                if ensure_white_bg or img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+                if (
+                    ensure_white_bg
+                    or img.mode in ("RGBA", "LA")
+                    or (img.mode == "P" and "transparency" in img.info)
+                ):
                     bg = PILImage.new("RGB", img.size, (255, 255, 255))
                     if img.mode != "RGBA":
                         img = img.convert("RGBA")

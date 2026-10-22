@@ -3,9 +3,9 @@
 <div align="center">
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-purple?style=flat-square)](https://github.com/Soulter/AstrBot)
-[![Python](https://img.shields.io/badge/Python-3.10+-blue?style=flat-square)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.12+-blue?style=flat-square)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](./LICENSE)
-[![Version](https://img.shields.io/badge/Version-0.4.6-orange?style=flat-square)]()
+[![Version](https://img.shields.io/badge/Version-0.5.0-orange?style=flat-square)]()
 
 **专为 AstrBot 设计的新一代 AI 绘图工具**
 <br>
@@ -32,6 +32,29 @@
 ~~<br>注意，凭证维护依然需要playwright依赖，请确保你的astrbot环境执行成功过playwright install~~
 <br>zai.is又更新了，方法又失效了QwQ暂时移除该适配器和相关依赖，因为每次维护的可用周期太短了
 
+
+## v0.5.0 配置与协议更新
+
+运行要求：**Python 3.12+、AstrBot 4.10.4+**。插件标识和数据目录保留原名，仓库迁至 [cosmic_ninjutsu](https://github.com/bylkuse/astrbot_plugin_cosmic_ninjutsu)。
+
+连接列表采用 AstrBot `template_list`，可在 WebUI 选择 Google Gemini、OpenAI Chat 或 OpenAI Images 模板。旧 JSON 字符串列表会在首次插件指令初始化时迁移；已有用户配置不会自动插入新的示例连接。默认列表包含七个图像模型的无密钥示例，网关地址需要自行填写。
+
+余额、签到和每日统计使用插件独立的 KV。首次初始化仅在 KV 尚无记录时导入旧 JSON；旧文件保留，读取失败会阻止迁移。并发生成、签到和管理员改余额共享账户锁，成功生图的余额与统计一次保存。KV 临时失败时仍发送已生成的图片，并保留待重试数据。
+
+```text
+/lmc add Images openai_images https://your-gateway.example/v1 gpt-image-2.5 off
+/lmk Images add <你的密钥>
+/lmc Images extra_body {"quality":"low"}
+/lmc Images param seed 42
+/lmc Images param seed --del
+/lmc to Images
+/lmt 一只纸雕猫 --params {"quality":"low","n":1}
+```
+
+连接的 `extra_body` 是 JSON 对象，请求级 `--params` 深度合并并覆盖它；`null` 删除对应参数。禁止覆盖模型、提示词、图片和认证字段。配置可使用 `{{prompt}}`、`{{negative_prompt}}`、`{{steps}}`、`{{image_size}}`、`{{aspect_ratio}}` 模板变量；完整变量保留数值类型。`--negative` 与 `--steps` 仅提供变量值，需在 `extra_body` 中映射到供应商实际字段。
+
+实测七个模型中五个文生图返回图片；`z-image-turbo` 网关未启用可用通道，`imagen-4` 单次 150 秒超时。GPT Image 图生图还通过了完整上传和图片解码。详细参数、官方协议边界和验证记录见 [兼容性说明](docs/compatibility.md)。
+
 ## 🖼️ 功能预览
 **不想看长篇大论？几张图带你速览插件特色**
 | `签到看板` | `密钥管理捷径` |
@@ -45,7 +68,7 @@
 | <img src="./preview/lmc1.jpg" width="400"> | <img src="./preview/lmc3.jpg" width="400"> |
 | [🔌成熟&人性化的连接管理](#cmd-supplier) | [📢格式&当心密钥泄漏](#supplier-format) |
 
-⚠建议使用 [#lmc 指令组](#cmd-supplier)进行供应商添加和修改操作：受限于AstrBot的前端实现，web配置面板中连接预设只能以json字符串展示，直接修改容易出现疏漏
+连接可通过 WebUI 的供应商模板编辑，也可使用 [#lmc 指令组](#cmd-supplier)管理。历史截图保留供指令参考，当前界面以模板配置为准。
 
 | `失效？灵活切换` | `填错？便捷修改` |
 | :---: | :---: |
@@ -175,11 +198,14 @@
 | :--- | :--- | :--- |
 | `--a [提示词]` | 文字，变量 | 在生图提示词末尾追加提示词，智能处理符号 |
 | `--ar [比例]` | 1:1, 2:3, 3:2, 4:3, 3:4, <br>5:4, 4:5, 16:9, 9:16, 21:9 | 设置画面比例，默认自动 |
-| `--r [尺寸]` | 1K, 2K, 4K | 设置分辨率质量（耗次↑耗时↑），默认1K |
-| `--s [布尔值]` | true, false | **联网搜索** (Google Grounding)，让 AI 搜索最新信息辅助绘图，默认true |
-| `--t [布尔值]` | true, false | **思维链** (Thinking)，展示模型的思考过程（若兼容），默认true |
+| `--r [尺寸]` | 1K, 2K, 4K；Images 还支持 auto、1024x1536 等 | 设置分辨率质量（耗次↑耗时↑），默认1K |
+| `--s [布尔值]` | true, false | **联网搜索** (Google Grounding)，让 AI 搜索最新信息辅助绘图，默认false |
+| `--t [布尔值]` | true, false | **思维链** (Thinking)，展示模型的思考过程（若兼容），默认false |
 | `--up [策略]` | <优化预设名>, "你的修改意见" | **提示词优化**，默认使用default优化 |
-| `--to [秒]` | 数字 | 设置超时时间，默认300秒 |
+| `--to [秒]` | 正整数 | 设置超时；缺省使用连接设置中的 timeout |
+| `--params <JSON>` | JSON 对象 | 请求级扩展参数，如 `{"quality":"low","seed":42}` |
+| `--negative <文字>` | 负面提示词 | 提供 `{{negative_prompt}}` 模板值，不自动向所有模型发送 |
+| `--steps <整数>` | 正整数 | 提供 `{{steps}}` 模板值，默认20 |
 | `--q <用户>` | @用户, QQ号 | 指定用户信息变量获取的目标对象，默认自己 |
 
 ### 🥷 动态变量
@@ -240,7 +266,7 @@
 | 配置项 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `current_preset_name` | string | `"GoogleDefault"` | **当前使用的连接预设**。<br>需填写下方 `connection_presets` 中已存在的 `name` 字段值。 |
-| `connection_presets` | list | `[...]` | **连接预设列表**。<br>存储 API 配置信息。建议使用 `#lmc` 指令进行添加或切换。包含 API URL、Model、Key 等信息。 |
+| `connection_presets` | template_list | `[...]` | **供应商连接预设**。选择协议模板，填写地址、模型、密钥及 JSON 扩展参数。兼容旧 JSON 字符串列表，切换与修改需要管理员权限。 |
 | `timeout` | number | `300` | **请求超时时间(秒)**。<br>API 请求的最大等待时间。复杂生图模型建议设置在 120 秒以上。 |
 | `use_proxy` | boolean | `false` | **启用网络代理**。<br>如果服务器无法直接访问国外 API，请开启此项。 |
 | `proxy_url` | string | `""` | **代理服务器地址**。<br>格式示例: `http://127.0.0.1:7890` 或 `http://user:pass@host:port`。 |
@@ -287,7 +313,7 @@
 ### 🛡️ 企业级连接管理与密钥轮询 (`Connection Manager`)
 告别单纯的 Key 报错。内置智能 `APIClient`，支持**多 Key 自动负载均衡**：
 - **智能重试&熔断&冷却**：自动识别 429 (Rate Limit)、402 (额度耗尽) 和 401 (鉴权失败)。
-- **自动漂移**：当前 Key 报错时，毫秒级自动切换至下一个可用 Key，确保生成任务不中断。
+- **按错误切换**：明确的认证、限流等拒绝响应可切换 Key；超时、成功但无图、结果下载失败不会自动重新生成，以降低重复计费风险。
 - **多后端预设**：支持通过指令 `#lmc` 热切换不同的后端模型配置（如从 Google 切换至 OpenAI 兼容接口），无需重启 Bot。
 
 ### ⚡ 统一且极简的指令风格 (`Unified & Minimalist`)
@@ -309,7 +335,7 @@
 ### 💰 完善的经济与风控系统 (`Economy & Quota`)
 内置 `StatsManager`，提供精细化的权限管理：
 - **混合配额**：支持“个人每日配额”与“群组共享配额”双轨制。
-- **防刷屏风控**：基于 Token Bucket 算法的群组速率限制（Rate Limiting），防止高频请求导致的风控。
+- **防刷屏风控**：基于滑动窗口的群组速率限制（Rate Limiting），防止高频请求导致的风控。
 - **签到与排行**：自带签到系统与每日活跃排行榜（个人榜/群组榜）。
 
 ## ✔ 计划清单
@@ -333,7 +359,7 @@
 * 透明处理（参考 bvzrays/astrbot_plugin_qqgal）
 参考 piexian/astrbot_plugin_gemini_image_generation 引入先进处理：
 * 添加gemini的openai方式作为fallback
-* OpenAI 兼容接口下的传参
+* ~~OpenAI 兼容接口下的传参（extra_body / --params）~~
 * ~~为头像获取引入备用方法~~
 * 视觉裁切
 ### 第三序列（瞎想！不一定能做也不一定会做）
@@ -399,15 +425,14 @@ astrbot_plugin_bananic_ninjutsu/
 │   ├── __init__.py
 │   ├── base.py                   # API 基类
 │   ├── manager.py                # 密钥 & Client 管理
-│   ├── openai.py                 # openai
-│   ├── zai.py                    # zai（合并discord token换取逻辑，RIP？）
+│   ├── openai.py                 # Chat、Images 与原生 xAI/Seedream 编辑
 │   └── google.py                 # google
 │
 ├── utils/                    # [工具层] 辅助方法
 │   ├── __init__.py
 │   ├── parser.py                 # 参数解析
 │   ├── image.py                  # 图像处理
-│   ├── storage.py                # 文件读写
+│   ├── storage.py                # KV 协议与旧 JSON 只读迁移
 │   └── result.py                 # 封装 Result 对象
 │
 ├──_conf_schema.json          # 插件配置模板

@@ -2,13 +2,14 @@ import asyncio
 import hashlib
 import time
 import urllib.parse
-import aiohttp
 from pathlib import Path
-from typing import List, Optional, Any
+from typing import Any
 
+import aiohttp
 from astrbot.api import logger
 
 from ..utils import ImageUtils
+
 
 class ResourceService:
     def __init__(self, data_dir: Path, session: aiohttp.ClientSession):
@@ -41,13 +42,23 @@ class ResourceService:
         return headers
 
     async def get_images_from_adapter(
-        self, 
-        adapter: Any, 
-        max_count: int = 5, 
-        proxy: Optional[str] = None
-    ) -> List[bytes]:
+        self, adapter: Any, max_count: int = 5, proxy: str | None = None
+    ) -> list[bytes]:
 
-        raw_sources = adapter.get_image_sources()
+        try:
+            if hasattr(adapter, "get_image_sources_async"):
+                raw_sources = await asyncio.wait_for(
+                    adapter.get_image_sources_async(),
+                    timeout=12,
+                )
+            else:
+                raw_sources = adapter.get_image_sources()
+        except TimeoutError:
+            logger.warning("[ResourceService] 获取消息图片来源超时")
+            raw_sources = []
+        except Exception as e:
+            logger.warning(f"[ResourceService] 获取消息图片来源失败: {e}")
+            raw_sources = []
 
         tasks = []
 
@@ -56,9 +67,19 @@ class ResourceService:
                 tasks.append(self.load_and_process(src, adapter, proxy))
 
         if not tasks:
-            avatar_url = adapter.get_sender_avatar_url()
-            if avatar_url:
-                tasks.append(self.load_and_process(avatar_url, adapter, proxy, max_size=1024))
+            has_reply = False
+            try:
+                checker = getattr(adapter, "has_reply_component", None)
+                has_reply = bool(checker()) if callable(checker) else False
+            except Exception:
+                has_reply = False
+
+            # 引用消息场景下，如果引用图没有解析出来，不要再回退到发送者头像。
+            # 否则「引用图片 + 预设」会看起来成功，但实际处理的是头像。
+            if not has_reply:
+                avatar_url = adapter.get_sender_avatar_url()
+                if avatar_url:
+                    tasks.append(self.load_and_process(avatar_url, adapter, proxy, max_size=1024))
 
         if not tasks:
             return []
@@ -67,19 +88,28 @@ class ResourceService:
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
         valid_images = []
+        seen_hashes = set()
         for res in results:
-            if isinstance(res, Exception): continue
-            if res: valid_images.append(res)
-            if len(valid_images) >= max_count: break
+            if isinstance(res, Exception):
+                continue
+            if res:
+                img_hash = hashlib.sha256(res).hexdigest()
+                if img_hash in seen_hashes:
+                    continue
+                seen_hashes.add(img_hash)
+                valid_images.append(res)
+            if len(valid_images) >= max_count:
+                break
         return valid_images
 
     async def load_and_process(
         self,
         source: str,
-        adapter: Optional[Any] = None,
-        proxy: Optional[str] = None,
-        max_size: int = 2048
-    ) -> Optional[bytes]:
+        adapter: Any | None = None,
+        proxy: str | None = None,
+        max_size: int = 2048,
+        _resolve_depth: int = 0,
+    ) -> bytes | None:
 
         raw_bytes = None
         source = source.strip()
@@ -92,27 +122,56 @@ class ResourceService:
         elif source.startswith(("http://", "https://")):
             raw_bytes = await self._download_with_cache(source, proxy)
             if not raw_bytes and adapter:
+                resolved = await self._resolve_onebot_source(adapter, source)
+                if resolved and resolved != source and _resolve_depth < 2:
+                    return await self.load_and_process(
+                        resolved, adapter, proxy, max_size, _resolve_depth + 1
+                    )
                 raw_bytes = await adapter.fetch_onebot_image(source)
 
+        # file:// URI
+        elif source.startswith("file://"):
+            file_path = source[7:]
+            if file_path.startswith("/") and len(file_path) > 3 and file_path[2] == ":":
+                file_path = file_path[1:]
+            if await asyncio.to_thread(Path(file_path).is_file):
+                raw_bytes = await asyncio.to_thread(Path(file_path).read_bytes)
+
         # 本地文件
-        elif Path(source).is_file():
+        elif await asyncio.to_thread(Path(source).is_file):
             raw_bytes = await asyncio.to_thread(Path(source).read_bytes)
 
         # 字符串
         elif adapter:
+            resolved = await self._resolve_onebot_source(adapter, source)
+            if resolved and resolved != source and _resolve_depth < 2:
+                return await self.load_and_process(
+                    resolved, adapter, proxy, max_size, _resolve_depth + 1
+                )
             raw_bytes = await adapter.fetch_onebot_image(source)
 
         if not raw_bytes:
             return None
 
         return await asyncio.to_thread(
-            ImageUtils.standardize_image, 
-            raw_bytes, 
-            max_size=max_size,
-            ensure_white_bg=True
+            ImageUtils.standardize_image, raw_bytes, max_size=max_size, ensure_white_bg=True
         )
 
-    async def _download_with_cache(self, url: str, proxy: Optional[str]) -> Optional[bytes]:
+    @staticmethod
+    async def _resolve_onebot_source(adapter: Any, source: str) -> str | None:
+        resolver = getattr(adapter, "resolve_onebot_image_source", None)
+        if not callable(resolver):
+            return None
+        try:
+            resolved = await resolver(source)
+        except Exception as e:
+            logger.debug(f"[ResourceService] OneBot 图片引用解析失败 {source[:30]}... : {e}")
+            return None
+        if isinstance(resolved, str) and resolved.strip():
+            return resolved.strip()
+        return None
+
+    async def _download_with_cache(self, url: str, proxy: str | None) -> bytes | None:
         cache_key = hashlib.sha256(url.encode("utf-8")).hexdigest()
         cache_file = self.cache_dir / cache_key
 
@@ -131,7 +190,9 @@ class ResourceService:
 
         for try_url in target_urls:
             try:
-                async with self.session.get(try_url, headers=headers, proxy=proxy, timeout=20) as resp:
+                async with self.session.get(
+                    try_url, headers=headers, proxy=proxy, timeout=20
+                ) as resp:
                     if resp.status == 200:
                         data = await resp.read()
                         try:

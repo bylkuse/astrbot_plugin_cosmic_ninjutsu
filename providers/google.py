@@ -1,20 +1,26 @@
-import json
 import base64
-import asyncio
-import aiohttp
-from typing import List, Any, Dict
+import json
+from typing import Any
 
+import aiohttp
 from astrbot.api import logger
 
-from ..domain import ApiRequest, GenResult, PluginError, APIErrorType
-from ..utils import Result, Ok, Err, ImageUtils
-
+from ..domain import APIErrorType, ApiRequest, GenResult, PluginError
+from ..utils import Err, ImageUtils, Ok, Result
 from .base import BaseProvider
+
 
 class GoogleProvider(BaseProvider):
     async def generate(self, request: ApiRequest) -> Result[GenResult, PluginError]:
         model = request.preset.model
         clean_model_name = model.replace("models/", "")
+        if clean_model_name.lower().startswith("imagen"):
+            return Err(
+                PluginError(
+                    APIErrorType.INVALID_ARGUMENT,
+                    "Google 类型仅支持 Gemini generateContent；Imagen 请通过 openai_images 兼容网关配置。",
+                )
+            )
 
         try:
             payload = await self._build_payload(request, clean_model_name)
@@ -22,33 +28,26 @@ class GoogleProvider(BaseProvider):
             return Err(PluginError(APIErrorType.INVALID_ARGUMENT, f"请求构建失败: {e}"))
 
         enable_stream = request.preset.stream if request.preset.stream is not None else True
-        base_url = (request.preset.api_base or "https://generativelanguage.googleapis.com").rstrip("/")
+        base_url = (request.preset.api_base or "https://generativelanguage.googleapis.com").rstrip(
+            "/"
+        )
         for suffix in ["/v1beta", "/v1"]:
             if base_url.endswith(suffix):
-                base_url = base_url[:-len(suffix)]
+                base_url = base_url[: -len(suffix)]
 
         version = "v1beta"
         method = "streamGenerateContent" if enable_stream else "generateContent"
 
-        url = f"{base_url}/{version}/models/{clean_model_name}:{method}?key={request.api_key}"
-        if enable_stream: url += "&alt=sse"
-        headers = {"Content-Type": "application/json", "x-goog-api-key": request.api_key}
-
+        url = f"{base_url}/{version}/models/{clean_model_name}:{method}"
+        if enable_stream:
+            url += "?alt=sse"
         try:
+            headers = self._headers(request, google=True)
             kwargs = self._get_request_kwargs(request, stream=enable_stream)
-            kwargs['ssl'] = False 
 
             async with self.session.post(url, json=payload, headers=headers, **kwargs) as resp:
                 if resp.status != 200:
-                    text = await resp.text()
-                    try:
-                        err_json = json.loads(text)
-                        msg = err_json.get("error", {}).get("message", text)
-                        status = err_json.get("error", {}).get("status", "UNKNOWN")
-                        return Err(PluginError(APIErrorType.SERVER_ERROR, f"Google API ({status}): {msg}", resp.status))
-                    except:
-                        pass
-                    return Err(PluginError(APIErrorType.SERVER_ERROR, f"HTTP {resp.status}: {text[:200]}", resp.status))
+                    return Err(self._http_error(resp.status, await resp.text()))
 
                 if enable_stream:
                     return await self._process_stream_response(resp, clean_model_name)
@@ -60,7 +59,9 @@ class GoogleProvider(BaseProvider):
             error, _ = self.convert_exception(e)
             return Err(error)
 
-    async def _process_stream_response(self, resp: aiohttp.ClientResponse, model_name: str) -> Result[GenResult, PluginError]:
+    async def _process_stream_response(
+        self, resp: aiohttp.ClientResponse, model_name: str
+    ) -> Result[GenResult, PluginError]:
         collected_text = []
         collected_images = []
         finish_reason = "success"
@@ -71,12 +72,14 @@ class GoogleProvider(BaseProvider):
                     continue
 
                 json_str = line[5:].strip().decode("utf-8")
-                if not json_str: continue
+                if not json_str:
+                    continue
 
                 try:
                     chunk = json.loads(json_str)
                     candidates = chunk.get("candidates", [])
-                    if not candidates: continue
+                    if not candidates:
+                        continue
 
                     cand = candidates[0]
 
@@ -91,7 +94,7 @@ class GoogleProvider(BaseProvider):
                     for part in parts:
                         if "text" in part:
                             collected_text.append(part["text"])
-                        if "inlineData" in part: 
+                        if "inlineData" in part:
                             b64_data = part["inlineData"].get("data")
                             if b64_data:
                                 collected_images.append(base64.b64decode(b64_data))
@@ -101,24 +104,38 @@ class GoogleProvider(BaseProvider):
                 except json.JSONDecodeError:
                     continue
 
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return Err(PluginError(APIErrorType.SERVER_ERROR, "请求超时 (数据流读取中断)"))
         except Exception as e:
             return Err(PluginError(APIErrorType.SERVER_ERROR, f"流式读取中断: {e}"))
 
         if not collected_text and not collected_images:
             if finish_reason == "success":
-                return Err(PluginError(APIErrorType.SERVER_ERROR, "API 返回空内容 (请检查 Prompt 是否被安全策略拦截)"))
-            return Err(PluginError(APIErrorType.SERVER_ERROR, f"流式请求完成，但未收到有效内容 (Reason: {finish_reason})"))
+                return Err(
+                    PluginError(
+                        APIErrorType.SERVER_ERROR,
+                        "API 返回空内容 (请检查 Prompt 是否被安全策略拦截)",
+                    )
+                )
+            return Err(
+                PluginError(
+                    APIErrorType.SERVER_ERROR,
+                    f"流式请求完成，但未收到有效内容 (Reason: {finish_reason})",
+                )
+            )
 
-        return Ok(GenResult(
-            images=collected_images,
-            text_content="".join(collected_text) if collected_text else None,
-            model_name=model_name,
-            finish_reason=finish_reason
-        ))
+        return Ok(
+            GenResult(
+                images=collected_images,
+                text_content="".join(collected_text) if collected_text else None,
+                model_name=model_name,
+                finish_reason=finish_reason,
+            )
+        )
 
-    def _process_unary_response(self, data: Dict, model_name: str) -> Result[GenResult, PluginError]:
+    def _process_unary_response(
+        self, data: dict, model_name: str
+    ) -> Result[GenResult, PluginError]:
         candidates = data.get("candidates", [])
         if not candidates:
             feedback = data.get("promptFeedback", {})
@@ -131,7 +148,9 @@ class GoogleProvider(BaseProvider):
         if finish_reason in ["PROHIBITED_CONTENT", "IMAGE_SAFETY", "SAFETY"]:
             return Err(PluginError(APIErrorType.SAFETY_BLOCK, f"内容安全拦截 ({finish_reason})"))
         elif finish_reason == "OTHER":
-            return Err(PluginError(APIErrorType.SERVER_ERROR, "API 返回 OTHER 错误 (可能是参数不兼容)"))
+            return Err(
+                PluginError(APIErrorType.SERVER_ERROR, "API 返回 OTHER 错误 (可能是参数不兼容)")
+            )
 
         parts = cand.get("content", {}).get("parts", [])
 
@@ -149,16 +168,18 @@ class GoogleProvider(BaseProvider):
                 text_list.append(f"[Thinking] {part['thought']}")
 
         if not text_list and not images_list:
-             return Err(PluginError(APIErrorType.UNKNOWN, "未收到有效内容"))
+            return Err(PluginError(APIErrorType.UNKNOWN, "未收到有效内容"))
 
-        return Ok(GenResult(
-            images=images_list,
-            text_content="".join(text_list) if text_list else None,
-            model_name=model_name,
-            finish_reason=finish_reason
-        ))
+        return Ok(
+            GenResult(
+                images=images_list,
+                text_content="".join(text_list) if text_list else None,
+                model_name=model_name,
+                finish_reason=finish_reason,
+            )
+        )
 
-    async def _build_payload(self, request: ApiRequest, model_name: str) -> Dict[str, Any]:
+    async def _build_payload(self, request: ApiRequest, model_name: str) -> dict[str, Any]:
 
         parts = []
         if request.gen_config.prompt:
@@ -168,12 +189,7 @@ class GoogleProvider(BaseProvider):
             for img_bytes in request.image_bytes_list:
                 mime_type = ImageUtils.get_mime_type(img_bytes)
                 b64_str = base64.b64encode(img_bytes).decode("utf-8")
-                parts.append({
-                    "inlineData": {
-                        "mimeType": mime_type,
-                        "data": b64_str
-                    }
-                })
+                parts.append({"inlineData": {"mimeType": mime_type, "data": b64_str}})
 
         gen_config = {
             "responseModalities": ["TEXT", "IMAGE"],
@@ -207,34 +223,40 @@ class GoogleProvider(BaseProvider):
                 "HARM_CATEGORY_HATE_SPEECH",
                 "HARM_CATEGORY_SEXUALLY_EXPLICIT",
                 "HARM_CATEGORY_DANGEROUS_CONTENT",
-                "HARM_CATEGORY_CIVIC_INTEGRITY"
+                "HARM_CATEGORY_CIVIC_INTEGRITY",
             ]
         ]
 
         payload = {
             "contents": [{"parts": parts}],
             "generationConfig": gen_config,
-            "safetySettings": safety_settings
+            "safetySettings": safety_settings,
         }
 
         if tools:
             payload["tools"] = tools
 
-        return payload
+        return self._merge_dict(payload, self._extra_body(request))
 
-    async def get_models(self, request: ApiRequest) -> List[str]:
-        base_url = (request.preset.api_base or "https://generativelanguage.googleapis.com").rstrip("/")
+    async def get_models(self, request: ApiRequest) -> list[str]:
+        base_url = (request.preset.api_base or "https://generativelanguage.googleapis.com").rstrip(
+            "/"
+        )
         for suffix in ["/v1beta", "/v1"]:
             if base_url.endswith(suffix):
-                base_url = base_url[:-len(suffix)]
+                base_url = base_url[: -len(suffix)]
 
-        url = f"{base_url}/v1beta/models?key={request.api_key}"
+        url = f"{base_url}/v1beta/models"
 
         try:
-            async with self.session.get(url, proxy=request.proxy_url, timeout=20, ssl=False) as resp:
+            async with self.session.get(
+                url,
+                headers=self._headers(request, google=True),
+                proxy=request.proxy_url,
+                timeout=20,
+            ) as resp:
                 if resp.status != 200:
-                    logger.warning(f"[GoogleProvider] 获取模型列表失败: HTTP {resp.status}")
-                    return []
+                    raise self._http_error(resp.status, await resp.text())
 
                 data = await resp.json()
                 models = data.get("models", [])
@@ -252,4 +274,4 @@ class GoogleProvider(BaseProvider):
 
         except Exception as e:
             logger.warning(f"[GoogleProvider] 获取模型列表异常: {e}")
-            return []
+            raise

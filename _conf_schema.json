@@ -36,16 +36,315 @@
         "default": "GoogleDefault"
       },
       "connection_presets": {
-        "description": "连接预设列表",
-        "type": "list",
-        "hint": "存储API配置信息。建议使用 #lmc 指令进行添加或切换，直接修改此处需保证JSON格式正确。",
-        "items": {
-          "type": "string",
-          "description": "预设配置JSON"
+        "description": "供应商连接预设",
+        "type": "template_list",
+        "hint": "选择协议模板后填写名称、地址、模型及密钥。示例网关地址需替换为自己的 API 地址；可用 /lmc 管理，兼容旧版 JSON 字符串列表。",
+        "templates": {
+          "google": {
+            "name": "Google Gemini 原生",
+            "hint": "Gemini generateContent / streamGenerateContent，多模态生图。",
+            "display_item": "name",
+            "hide_hint_in_list": true,
+            "items": {
+              "name": {
+                "description": "连接预设名称",
+                "type": "string",
+                "hint": "唯一名称，用于 /lmc to <名称> 切换。",
+                "default": "NewConnection"
+              },
+              "api_type": {
+                "description": "API 协议",
+                "type": "string",
+                "default": "google",
+                "invisible": true
+              },
+              "api_url": {
+                "description": "API 基础地址或完整端点",
+                "type": "string",
+                "default": "https://generativelanguage.googleapis.com",
+                "hint": "填写自己的供应商地址；可使用基础地址或对应协议的完整请求端点。"
+              },
+              "model": {
+                "description": "模型名称",
+                "type": "string",
+                "default": "gemini-2.5-flash-image"
+              },
+              "stream": {
+                "description": "流式响应策略",
+                "type": "string",
+                "options": [
+                  "auto",
+                  "on",
+                  "off"
+                ],
+                "labels": [
+                  "自动",
+                  "开启",
+                  "关闭"
+                ],
+                "default": "auto",
+                "hint": "Google/Chat 使用此策略。Images 接口使用完整响应。"
+              },
+              "api_keys": {
+                "description": "API 密钥列表",
+                "type": "list",
+                "default": [],
+                "secret": true,
+                "hint": "支持多个密钥轮换；不要将真实密钥放入分享的预设中。"
+              },
+              "extra_body": {
+                "description": "额外请求体参数",
+                "type": "dict",
+                "default": {},
+                "items": {},
+                "hint": "按供应商文档填 JSON 参数，如 quality、seed、steps。支持 {{prompt}}、{{negative_prompt}}、{{steps}}、{{image_size}}、{{aspect_ratio}}；具体支持情况取决于模型和网关。"
+              },
+              "extra_headers": {
+                "description": "额外请求头",
+                "type": "dict",
+                "default": {},
+                "items": {},
+                "hint": "仅用于供应商自定义请求头，不覆盖 Authorization、Content-Type 或 x-goog-api-key。"
+              }
+            }
+          },
+          "openai": {
+            "name": "OpenAI Chat 兼容",
+            "hint": "chat/completions 协议；保留现有多模态网关连接兼容。",
+            "display_item": "name",
+            "hide_hint_in_list": true,
+            "items": {
+              "name": {
+                "description": "连接预设名称",
+                "type": "string",
+                "hint": "唯一名称，用于 /lmc to <名称> 切换。",
+                "default": "NewConnection"
+              },
+              "api_type": {
+                "description": "API 协议",
+                "type": "string",
+                "default": "openai",
+                "invisible": true
+              },
+              "api_url": {
+                "description": "API 基础地址或完整端点",
+                "type": "string",
+                "default": "https://api.example.com/v1",
+                "hint": "填写自己的供应商地址；可使用基础地址或对应协议的完整请求端点。"
+              },
+              "model": {
+                "description": "模型名称",
+                "type": "string",
+                "default": ""
+              },
+              "stream": {
+                "description": "流式响应策略",
+                "type": "string",
+                "options": [
+                  "auto",
+                  "on",
+                  "off"
+                ],
+                "labels": [
+                  "自动",
+                  "开启",
+                  "关闭"
+                ],
+                "default": "auto",
+                "hint": "Google/Chat 使用此策略。Images 接口使用完整响应。"
+              },
+              "api_keys": {
+                "description": "API 密钥列表",
+                "type": "list",
+                "default": [],
+                "secret": true,
+                "hint": "支持多个密钥轮换；不要将真实密钥放入分享的预设中。"
+              },
+              "extra_body": {
+                "description": "额外请求体参数",
+                "type": "dict",
+                "default": {},
+                "items": {},
+                "hint": "按供应商文档填 JSON 参数，如 quality、seed、steps。支持 {{prompt}}、{{negative_prompt}}、{{steps}}、{{image_size}}、{{aspect_ratio}}；具体支持情况取决于模型和网关。"
+              },
+              "extra_headers": {
+                "description": "额外请求头",
+                "type": "dict",
+                "default": {},
+                "items": {},
+                "hint": "仅用于供应商自定义请求头，不覆盖 Authorization、Content-Type 或 x-goog-api-key。"
+              }
+            }
+          },
+          "openai_images": {
+            "name": "OpenAI Images 兼容",
+            "hint": "images/generations / images/edits 协议；用于 GPT Image、Grok 及兼容网关模型。",
+            "display_item": "name",
+            "hide_hint_in_list": true,
+            "items": {
+              "name": {
+                "description": "连接预设名称",
+                "type": "string",
+                "hint": "唯一名称，用于 /lmc to <名称> 切换。",
+                "default": "NewConnection"
+              },
+              "api_type": {
+                "description": "API 协议",
+                "type": "string",
+                "default": "openai_images",
+                "invisible": true
+              },
+              "api_url": {
+                "description": "API 基础地址或完整端点",
+                "type": "string",
+                "default": "https://api.example.com/v1",
+                "hint": "填写自己的供应商地址；可使用基础地址或对应协议的完整请求端点。"
+              },
+              "model": {
+                "description": "模型名称",
+                "type": "string",
+                "default": "gpt-image-2.5"
+              },
+              "stream": {
+                "description": "流式响应策略",
+                "type": "string",
+                "options": [
+                  "auto",
+                  "on",
+                  "off"
+                ],
+                "labels": [
+                  "自动",
+                  "开启",
+                  "关闭"
+                ],
+                "default": "auto",
+                "hint": "Google/Chat 使用此策略。Images 接口使用完整响应。"
+              },
+              "api_keys": {
+                "description": "API 密钥列表",
+                "type": "list",
+                "default": [],
+                "secret": true,
+                "hint": "支持多个密钥轮换；不要将真实密钥放入分享的预设中。"
+              },
+              "extra_body": {
+                "description": "额外请求体参数",
+                "type": "dict",
+                "default": {},
+                "items": {},
+                "hint": "按供应商文档填 JSON 参数，如 quality、seed、steps。支持 {{prompt}}、{{negative_prompt}}、{{steps}}、{{image_size}}、{{aspect_ratio}}；具体支持情况取决于模型和网关。"
+              },
+              "extra_headers": {
+                "description": "额外请求头",
+                "type": "dict",
+                "default": {},
+                "items": {},
+                "hint": "仅用于供应商自定义请求头，不覆盖 Authorization、Content-Type 或 x-goog-api-key。"
+              }
+            }
+          }
         },
         "default": [
-          "{\"name\": \"GoogleDefault\", \"api_type\": \"google\", \"api_url\": \"https://generativelanguage.googleapis.com\", \"model\": \"gemini-2.5-flash-image-preview\",\"stream\": null, \"api_keys\": []}",
-          "{\"name\": \"OpenAI\", \"api_type\": \"openai\", \"api_url\": \"https://api.openai.com/v1/chat/completions\", \"model\": \"gpt-4o\",\"stream\": false, \"api_keys\": []}"
+          {
+            "__template_key": "google",
+            "name": "GoogleDefault",
+            "api_type": "google",
+            "api_url": "https://generativelanguage.googleapis.com",
+            "model": "gemini-2.5-flash-image",
+            "stream": "auto",
+            "api_keys": [],
+            "extra_body": {},
+            "extra_headers": {}
+          },
+          {
+            "__template_key": "openai",
+            "name": "OpenAIChat",
+            "api_type": "openai",
+            "api_url": "https://api.example.com/v1",
+            "model": "",
+            "stream": "auto",
+            "api_keys": [],
+            "extra_body": {},
+            "extra_headers": {}
+          },
+          {
+            "__template_key": "openai_images",
+            "name": "grok-imagine-image-2.0",
+            "api_type": "openai_images",
+            "api_url": "https://api.example.com/v1",
+            "model": "grok-imagine-image-2.0",
+            "stream": "auto",
+            "api_keys": [],
+            "extra_body": {},
+            "extra_headers": {}
+          },
+          {
+            "__template_key": "openai_images",
+            "name": "gpt-image-2.5",
+            "api_type": "openai_images",
+            "api_url": "https://api.example.com/v1",
+            "model": "gpt-image-2.5",
+            "stream": "auto",
+            "api_keys": [],
+            "extra_body": {},
+            "extra_headers": {}
+          },
+          {
+            "__template_key": "openai_images",
+            "name": "z-image-turbo",
+            "api_type": "openai_images",
+            "api_url": "https://api.example.com/v1",
+            "model": "z-image-turbo",
+            "stream": "auto",
+            "api_keys": [],
+            "extra_body": {},
+            "extra_headers": {}
+          },
+          {
+            "__template_key": "openai_images",
+            "name": "imagen-4",
+            "api_type": "openai_images",
+            "api_url": "https://api.example.com/v1",
+            "model": "imagen-4",
+            "stream": "auto",
+            "api_keys": [],
+            "extra_body": {},
+            "extra_headers": {}
+          },
+          {
+            "__template_key": "openai_images",
+            "name": "nai-diffusion-4-5-full",
+            "api_type": "openai_images",
+            "api_url": "https://api.example.com/v1",
+            "model": "nai-diffusion-4-5-full",
+            "stream": "auto",
+            "api_keys": [],
+            "extra_body": {},
+            "extra_headers": {}
+          },
+          {
+            "__template_key": "openai_images",
+            "name": "FLUX.2-dev",
+            "api_type": "openai_images",
+            "api_url": "https://api.example.com/v1",
+            "model": "FLUX.2-dev",
+            "stream": "auto",
+            "api_keys": [],
+            "extra_body": {},
+            "extra_headers": {}
+          },
+          {
+            "__template_key": "openai_images",
+            "name": "seedream-5.0-lite",
+            "api_type": "openai_images",
+            "api_url": "https://api.example.com/v1",
+            "model": "seedream-5.0-lite",
+            "stream": "auto",
+            "api_keys": [],
+            "extra_body": {},
+            "extra_headers": {}
+          }
         ]
       },
       "timeout": {
@@ -118,19 +417,19 @@
     "type": "object",
     "hint": "设置黑白名单及使用次数限制",
     "items": {
-	  "enable_rate_limit": {
+      "enable_rate_limit": {
         "description": "启用限流窗口",
         "type": "bool",
         "hint": "开启后，将限制单会话在周期内的最多请求数（默认3次/min）。",
         "default": true
       },
-	  "rate_limit_period": {
+      "rate_limit_period": {
         "description": "限流窗口期",
         "type": "int",
         "hint": "计算限流次数的每个周期的时长（秒）",
         "default": 60
       },
-	  "max_requests_per_group": {
+      "max_requests_per_group": {
         "description": "窗口期请求上限",
         "type": "int",
         "hint": "每个周期内最多请求数",

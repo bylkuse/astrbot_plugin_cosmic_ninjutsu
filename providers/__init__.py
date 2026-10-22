@@ -1,11 +1,12 @@
 from .base import BaseProvider
-from .openai import OpenAIProvider
 from .google import GoogleProvider
 from .manager import ProviderManager
+from .openai import OpenAIImagesProvider, OpenAIProvider
 
 __all__ = [
     "BaseProvider",
-    "OpenAIProvider", 
-    "GoogleProvider", 
-    "ProviderManager"
+    "OpenAIProvider",
+    "OpenAIImagesProvider",
+    "GoogleProvider",
+    "ProviderManager",
 ]

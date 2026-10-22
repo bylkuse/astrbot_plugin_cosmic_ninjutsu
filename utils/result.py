@@ -1,11 +1,8 @@
 from dataclasses import dataclass
-from typing import Generic, TypeVar, Union
 
-T = TypeVar("T")
-E = TypeVar("E")
 
 @dataclass
-class Ok(Generic[T]):
+class Ok[T]:
     value: T
 
     def is_ok(self) -> bool:
@@ -17,11 +14,12 @@ class Ok(Generic[T]):
     def unwrap(self) -> T:
         return self.value
 
-    def unwrap_err(self) -> E:
+    def unwrap_err(self):
         raise ValueError(f"Called unwrap_err on Ok: {self.value}")
 
+
 @dataclass
-class Err(Generic[E]):
+class Err[E]:
     error: E
 
     def is_ok(self) -> bool:
@@ -30,16 +28,11 @@ class Err(Generic[E]):
     def is_err(self) -> bool:
         return True
 
-    def unwrap(self) -> T:
+    def unwrap(self):
         raise ValueError(f"Called unwrap on Err: {self.error}")
 
     def unwrap_err(self) -> E:
         return self.error
 
-Result = Union[Ok[T], Err[E]]
 
-def ok(value: T) -> Ok[T]:
-    return Ok(value)
-
-def err(error: E) -> Err[E]:
-    return Err(error)
+type Result[T, E] = Ok[T] | Err[E]

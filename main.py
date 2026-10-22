@@ -1,15 +1,15 @@
 import asyncio
-from typing import Optional
 
-from astrbot.api import logger, AstrBotConfig
-from astrbot.api.event import filter, AstrMessageEvent
+from astrbot.api import AstrBotConfig, logger
+from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, StarTools
 
 from .domain import PromptResolver
+from .handlers import ManagementHandler, PlatformAdapter, WorkflowHandler
 from .providers import ProviderManager
-from .services import ConfigService, StatsService, ResourceService, GenerationService
-from .handlers import ManagementHandler, WorkflowHandler
+from .services import ConfigService, GenerationService, ResourceService, StatsService
 from .utils import CommandParser
+
 
 class Ninjutsu(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
@@ -21,27 +21,35 @@ class Ninjutsu(Star):
         self.prompt_resolver = PromptResolver()
         self.provider_mgr = ProviderManager()
         self.config_service = ConfigService(self.conf, self.context)
-        self.stats_service = StatsService(self.data_dir, self.conf)
+        self.stats_service = StatsService(self.data_dir, self.conf, kv_store=self)
+        self._cache_cleanup_task: asyncio.Task | None = None
 
         # async
-        self.resource_service: Optional[ResourceService] = None
-        self.generation_service: Optional[GenerationService] = None
-        self.mgmt_handler: Optional[ManagementHandler] = None
-        self.workflow_handler: Optional[WorkflowHandler] = None
+        self.resource_service: ResourceService | None = None
+        self.generation_service: GenerationService | None = None
+        self.mgmt_handler: ManagementHandler | None = None
+        self.workflow_handler: WorkflowHandler | None = None
 
         # 状态标记
         self._is_ready = False
+        self._closing = False
         self._init_lock = asyncio.Lock()
 
     async def _ensure_initialized(self):
-        if self._is_ready: return
+        if self._closing:
+            raise RuntimeError("插件正在关闭。")
+        if self._is_ready:
+            return
 
         async with self._init_lock:
+            if self._closing:
+                raise RuntimeError("插件正在关闭。")
             if self._is_ready:
                 return
 
             logger.info("[Ninjutsu] 正在初始化服务组件...")
 
+            await self.config_service.migrate_legacy_connections()
             # 统计数据
             await self.stats_service.initialize()
 
@@ -49,15 +57,11 @@ class Ninjutsu(Star):
             session = await self.provider_mgr.get_session()
             self.resource_service = ResourceService(self.data_dir, session)
 
-            # 缓存清理任务
-            asyncio.create_task(self.resource_service.clean_old_cache())
-
             # GenerationService
             self.generation_service = GenerationService(
                 provider_manager=self.provider_mgr,
                 config_service=self.config_service,
                 stats_service=self.stats_service,
-                prompt_resolver=self.prompt_resolver
             )
 
             global_config = self.context.get_config()
@@ -69,7 +73,7 @@ class Ninjutsu(Star):
                 stats_service=self.stats_service,
                 provider_manager=self.provider_mgr,
                 prompt_resolver=self.prompt_resolver,
-                admin_ids=admin_ids
+                admin_ids=admin_ids,
             )
 
             self.workflow_handler = WorkflowHandler(
@@ -79,34 +83,53 @@ class Ninjutsu(Star):
                 resource_service=self.resource_service,
                 config_service=self.config_service,
                 stats_service=self.stats_service,
-                admin_ids=admin_ids
+                admin_ids=admin_ids,
             )
 
             self._is_ready = True
+            self._cache_cleanup_task = asyncio.create_task(self.resource_service.clean_old_cache())
             logger.info("[Ninjutsu] 所有组件初始化完成，准备就绪。")
 
     @filter.event_message_type(filter.EventMessageType.ALL, priority=10)
     async def on_message_any(self, event: AstrMessageEvent):
-        # 1. 唤醒
         basic_conf = self.conf.get("Basic_Config", {})
-        if basic_conf.get("prefix", True) and not event.is_at_or_wake_command:
+
+        text = CommandParser.extract_event_text(event).strip()
+        if not text:
             return
 
-        text = event.message_str.strip()
-        if not text:
+        current_prefixes = self.config_service.get_prefixes()
+        cmd_pure = CommandParser.extract_pure_command(text, current_prefixes)
+        if not cmd_pure:
+            return
+
+        extra_prefix = basic_conf.get("extra_prefix", "lmi")
+        is_prefixed_text = any(p and text.startswith(p) for p in current_prefixes)
+        is_plugin_command = (
+            cmd_pure == extra_prefix
+            or cmd_pure == "图生图"
+            or bool(self.config_service.get_prompt(cmd_pure))
+        )
+
+        # 1. 唤醒
+        #
+        # AstrBot 的 WakingCheck 只看 event.message_str 是否以 wake_prefix 开头。
+        # SnowLuma 的引用回复消息可能被 AstrBot 拼成：
+        #   [引用消息] [At:被回复人] /预设名
+        # 这会导致 event.is_at_or_wake_command=False，但真实的 Plain 段仍然是
+        # "/预设名"。因此这里仅对“明确以插件前缀触发的插件命令”放行；
+        # 普通聊天里的裸预设名仍然遵守原来的唤醒门禁。
+        if (
+            basic_conf.get("prefix", True)
+            and not event.is_at_or_wake_command
+            and not (is_prefixed_text and is_plugin_command)
+        ):
             return
 
         # 2. 服务就绪
         await self._ensure_initialized()
 
-        # 3. 去前缀
-        current_prefixes = self.config_service.get_prefixes()
-        cmd_pure = CommandParser.extract_pure_command(text, current_prefixes)
-        if not cmd_pure: return
-
         # 4. 判定路由
-        extra_prefix = basic_conf.get("extra_prefix", "lmi")
-
         # 自定提示词
         if cmd_pure == extra_prefix or cmd_pure == "图生图":
             await self.workflow_handler.handle_image_to_image(event, cmd_alias=cmd_pure)
@@ -169,13 +192,15 @@ class Ninjutsu(Star):
     async def terminate(self):
         logger.info("[Ninjutsu] 正在关闭插件资源...")
 
-        if self._is_ready:
-            # 保存统计数据
-            await self.stats_service.shutdown()
-
-            # 关闭网络会话
-            await self.provider_mgr.terminate()
-
-            self._is_ready = False
+        self._closing = True
+        async with self._init_lock:
+            try:
+                await self.stats_service.shutdown()
+            finally:
+                if self._cache_cleanup_task:
+                    await asyncio.gather(self._cache_cleanup_task, return_exceptions=True)
+                await PlatformAdapter.cancel_recall_tasks()
+                await self.provider_mgr.terminate()
+                self._is_ready = False
 
         logger.info("[Ninjutsu] 插件已安全停止。")
